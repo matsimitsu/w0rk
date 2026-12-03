@@ -31,7 +31,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Check that gh, appsignal-cli, rex and claude work.
+    /// Check that gh, appsignal-cli, ntn, rex and claude work.
     Doctor,
     /// Show which agents the rules would spawn for everything currently visible. Spawns nothing.
     Routes,

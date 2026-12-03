@@ -51,7 +51,7 @@ pub trait View: Sync {
     fn detail(&self, item: &Item) -> Vec<Line<'static>>;
 }
 
-static VIEWS: [&dyn View; 3] = [&PullRequestView, &IncidentView, &GenericView];
+static VIEWS: [&dyn View; 4] = [&PullRequestView, &IncidentView, &NotionView, &GenericView];
 
 pub fn view_for(item: &Item) -> &'static dyn View {
     VIEWS
@@ -360,6 +360,161 @@ impl View for IncidentView {
     }
 }
 
+/// `Fri 4 Dec` for an ISO date, or the text as-is when it isn't one.
+fn short_date(iso: &str) -> String {
+    chrono::NaiveDate::parse_from_str(iso, "%Y-%m-%d")
+        .map_or_else(|_| iso.to_owned(), |d| d.format("%a %-d %b").to_string())
+}
+
+fn with_suffix(title: &str, suffix: &str) -> String {
+    if suffix.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} · {suffix}")
+    }
+}
+
+/// Notion rows: assigned to you, mentioning you, this week's recurring pages, recent edits.
+struct NotionView;
+
+impl NotionView {
+    fn weekly_state(item: &Item) -> (&'static str, Color, Dot) {
+        match text(item, "/state").as_str() {
+            "todo" => ("todo", RED, Dot::new('●', RED)),
+            "written" => ("written", GREEN, Dot::new('○', GREEN)),
+            "missing" => ("missing", YELLOW, Dot::new('◐', YELLOW)),
+            _ => ("weekly", CYAN, Dot::new('○', CYAN)),
+        }
+    }
+}
+
+impl View for NotionView {
+    fn handles(&self, item: &Item) -> bool {
+        item.kind.as_str().starts_with("notion.")
+    }
+
+    fn row(&self, item: &Item) -> RowParts {
+        let editor = first_name(&text(item, "/editor_name")).to_owned();
+        let (tag, tag_color, dot, reference, title) = match item.kind.as_str() {
+            "notion.assigned" => {
+                let role = list_items(item, "/roles")
+                    .first()
+                    .map_or_else(|| "assigned".to_owned(), |r| r.to_lowercase());
+                let title = with_suffix(&item.title, &text(item, "/status"));
+                (
+                    role,
+                    BLUE,
+                    Dot::new('●', BLUE),
+                    text(item, "/database"),
+                    title,
+                )
+            }
+            "notion.mention" => (
+                "@you".to_owned(),
+                YELLOW,
+                Dot::new('●', YELLOW),
+                text(item, "/database"),
+                with_suffix(&item.title, &editor),
+            ),
+            "notion.weekly" => {
+                let (tag, color, dot) = Self::weekly_state(item);
+                let due = if tag == "todo" {
+                    format!("due {}", short_date(&text(item, "/due")))
+                } else {
+                    String::new()
+                };
+                (
+                    tag.to_owned(),
+                    color,
+                    dot,
+                    text(item, "/name"),
+                    with_suffix(&item.title, &due),
+                )
+            }
+            _ => (
+                "edit".to_owned(),
+                DIM,
+                Dot::new('○', DIM),
+                text(item, "/database"),
+                with_suffix(&item.title, &editor),
+            ),
+        };
+        RowParts {
+            dot,
+            tag,
+            tag_color,
+            reference,
+            title,
+            age: item.updated_at,
+        }
+    }
+
+    fn detail(&self, item: &Item) -> Vec<Line<'static>> {
+        let mut lines = vec![title_line(&item.title)];
+        let database = text(item, "/database");
+        if !database.is_empty() {
+            lines.push(dim_line(&database));
+        }
+        lines.push(Line::default());
+        let editor = text(item, "/editor_name");
+        if !editor.is_empty() {
+            lines.push(kv(
+                "edited by",
+                format!("{editor} · {}", item.updated_at.format("%a %-d %b %H:%M")),
+                None,
+            ));
+        }
+        match item.kind.as_str() {
+            "notion.assigned" => {
+                lines.push(kv("you are", list(item, "/roles"), Some(BLUE)));
+                lines.push(kv("status", text(item, "/status"), None));
+            }
+            "notion.mention" => {
+                lines.push(Line::default());
+                lines.push(heading("MENTIONS"));
+                lines.extend(
+                    list_items(item, "/snippets")
+                        .iter()
+                        .map(|s| Line::from(format!("  {s}"))),
+                );
+            }
+            "notion.weekly" => {
+                let (state, color, _) = Self::weekly_state(item);
+                lines.push(kv("week", text(item, "/week"), None));
+                lines.push(kv("due", short_date(&text(item, "/due")), None));
+                lines.push(kv("state", state, Some(color)));
+                let missing = text(item, "/missing");
+                if !missing.is_empty() {
+                    lines.push(dim_line(&format!("  {missing}")));
+                }
+                let sections = item
+                    .attrs
+                    .pointer("/sections")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if !sections.is_empty() {
+                    lines.push(Line::default());
+                    lines.push(heading("YOUR UPDATE"));
+                    lines.extend(sections.iter().map(|s| {
+                        let filled = s["filled"].as_u64().unwrap_or_default();
+                        let label = s["heading"].as_str().unwrap_or_default();
+                        kv(
+                            &format!("  {filled}"),
+                            label.to_owned(),
+                            (filled == 0).then_some(DIM),
+                        )
+                    }));
+                }
+            }
+            _ => {}
+        }
+        lines.push(Line::default());
+        lines.push(kv("url", item.url.clone(), Some(DIM)));
+        lines
+    }
+}
+
 /// Fallback for any kind without its own view: id, title and the top-level attributes.
 struct GenericView;
 
@@ -536,6 +691,64 @@ mod tests {
             detail
                 .iter()
                 .any(|l| l.starts_with("assigned") && l.contains("nobody"))
+        );
+    }
+
+    #[test]
+    fn notion_rows_say_why_they_matter() {
+        let assigned = item(
+            "notion.assigned",
+            json!({"roles": ["Owner"], "status": "In progress", "database": "Roadmap"}),
+        );
+        let row = view_for(&assigned).row(&assigned);
+        assert_eq!(
+            (row.tag.as_str(), row.reference.as_str(), row.title.as_str()),
+            ("owner", "Roadmap", "Title · In progress")
+        );
+
+        let todo = item(
+            "notion.weekly",
+            json!({"name": "my-update", "state": "todo", "due": "2026-12-04"}),
+        );
+        let row = view_for(&todo).row(&todo);
+        assert_eq!(
+            (row.tag.as_str(), row.title.as_str()),
+            ("todo", "Title · due Fri 4 Dec")
+        );
+
+        let edit = item(
+            "notion.activity",
+            json!({"database": "Roadmap", "editor_name": "Jeroen van Baarsen"}),
+        );
+        let row = view_for(&edit).row(&edit);
+        assert_eq!(
+            (row.tag.as_str(), row.title.as_str()),
+            ("edit", "Title · Jeroen")
+        );
+    }
+
+    #[test]
+    fn notion_weekly_detail_lists_how_much_of_each_heading_is_written() {
+        let weekly = item(
+            "notion.weekly",
+            json!({"state": "written", "due": "2026-12-04", "week": "Week ending 4 Dec",
+                   "sections": [{"heading": "This week", "filled": 3}, {"heading": "Next week", "filled": 0}]}),
+        );
+        let detail: Vec<String> = view_for(&weekly)
+            .detail(&weekly)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert!(
+            detail
+                .iter()
+                .any(|l| l.contains("3") && l.contains("This week")),
+            "{detail:?}"
+        );
+        assert!(
+            detail
+                .iter()
+                .any(|l| l.starts_with("state") && l.contains("written"))
         );
     }
 

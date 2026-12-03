@@ -91,6 +91,22 @@ string_newtype!(
     /// A Rex block (terminal pane) id.
     BlockId
 );
+string_newtype!(
+    /// A Notion page (or database row) UUID.
+    NotionPageId
+);
+string_newtype!(
+    /// A Notion data source UUID: the table inside a database that rows live in.
+    DataSourceId
+);
+string_newtype!(
+    /// A Notion user UUID.
+    NotionUserId
+);
+string_newtype!(
+    /// The name of a property (column) on a Notion data source, e.g. `Owner` or `Status`.
+    PropertyName
+);
 
 /// Row id of a spawned agent run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

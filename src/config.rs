@@ -12,7 +12,10 @@ use thiserror::Error;
 use std::collections::BTreeMap;
 
 use crate::actions::{Profile, ProfileError, Renderer};
-use crate::model::{AppName, Environment, Namespace, Owner, ProfileName, RepoSlug, RexSession};
+use crate::model::{
+    AppName, DataSourceId, Environment, Namespace, Owner, ProfileName, PropertyName, RepoSlug,
+    RexSession,
+};
 use crate::rules::{Predicate, Rule};
 
 #[derive(Debug, Error)]
@@ -176,11 +179,113 @@ pub struct AppsignalConfig {
     pub apps: Vec<AppsignalApp>,
 }
 
+/// A rolling window, in days, measured back from now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct WindowDays(i64);
+
+impl WindowDays {
+    pub fn get(self) -> i64 {
+        self.0
+    }
+}
+
+/// Rows of a data source where one of the `people` properties includes you.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotionAssigned {
+    pub data_source: DataSourceId,
+    /// Short name for the row's reference column; defaults to the data source's title.
+    pub label: Option<String>,
+    pub people: Vec<PropertyName>,
+    /// Status (or select) property shown on the row and used by `exclude_status`.
+    #[serde(default = "status_property")]
+    pub status_property: PropertyName,
+    /// Rows in any of these states are left out, e.g. `["Done"]`.
+    #[serde(default)]
+    pub exclude_status: Vec<String>,
+}
+
+fn status_property() -> PropertyName {
+    PropertyName::new("Status")
+}
+
+/// Pick one row out of this week's inline table on the current page, e.g. your own update.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotionWeeklyRow {
+    /// Title of the inline database on the page, e.g. `Updates`. A new one per week is fine.
+    pub inline_database: String,
+    /// The title property to match, e.g. `Dev`.
+    pub title_property: PropertyName,
+    /// The value it must equal, e.g. `Robert`.
+    pub equals: String,
+}
+
+/// The current row of a recurring data source: the latest one whose date is not in the future.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotionWeekly {
+    /// Shown as the row's reference and part of its id, e.g. `dev-call`.
+    pub name: String,
+    pub data_source: DataSourceId,
+    /// Date property that orders the rows, e.g. `Date` or `Week`.
+    pub date_property: PropertyName,
+    pub row: Option<NotionWeeklyRow>,
+}
+
+/// Recent edits to rows of a data source, made by someone other than you.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotionFeed {
+    pub data_source: DataSourceId,
+    /// Short name for the row's reference column; defaults to the data source's title.
+    pub label: Option<String>,
+    #[serde(default = "feed_days")]
+    pub days: WindowDays,
+}
+
+fn feed_days() -> WindowDays {
+    WindowDays(3)
+}
+
+fn mention_days() -> WindowDays {
+    WindowDays(7)
+}
+
+fn notion_poll() -> PollSeconds {
+    PollSeconds(240)
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotionConfig {
+    /// Notion allows about three requests a second, so poll less often than the other sources.
+    #[serde(default = "notion_poll")]
+    pub poll_seconds: PollSeconds,
+    /// Scan recently edited pages for `@you`. Notion's API has no inbox, so this is the stand-in.
+    #[serde(default = "yes")]
+    pub mentions: bool,
+    #[serde(default = "mention_days")]
+    pub mention_scan_days: WindowDays,
+    #[serde(default)]
+    pub assigned: Vec<NotionAssigned>,
+    #[serde(default)]
+    pub weekly: Vec<NotionWeekly>,
+    #[serde(default)]
+    pub feed: Vec<NotionFeed>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourcesConfig {
     pub github: Option<GithubConfig>,
     pub appsignal: Option<AppsignalConfig>,
+    pub notion: Option<NotionConfig>,
 }
 
 /// How many agents may be running or waiting at once; further runs queue.

@@ -42,6 +42,40 @@ namespaces = ["web", "background"]  # empty = all namespaces
 states = ["OPEN", "WIP"]            # OPEN, WIP, CLOSED. WIP shows who is already on it
 new_within_hours = 24               # only incidents first seen in the last 24h, rolling
 
+# Notion, through `ntn api` (run `ntn login` first). IDs are data source ids: find one with
+# `ntn datasources resolve <database-id-or-url>`. Notion's API has no inbox, so mentions come from
+# scanning recently edited pages for @you.
+# [source.notion]
+# poll_seconds = 240                 # Notion allows ~3 requests/s, so poll less often
+# mentions = true
+# mention_scan_days = 7
+#
+# # Rows where one of these people properties includes you -> kind notion.assigned.
+# [[source.notion.assigned]]
+# data_source = "<data-source-id>"
+# label = "Roadmap"                  # short name for the list; default: the data source's title
+# people = ["Owner", "Lead"]
+# status_property = "Status"         # default
+# exclude_status = ["Done"]
+#
+# # The latest row dated today or earlier -> kind notion.weekly (e.g. this week's call notes).
+# [[source.notion.weekly]]
+# name = "dev-call"
+# data_source = "<data-source-id>"
+# date_property = "Date"
+#
+# # ... or one row of the inline table on that page, with whether you've written anything in it.
+# [[source.notion.weekly]]
+# name = "my-update"
+# data_source = "<data-source-id>"
+# date_property = "Week"
+# row = { inline_database = "Updates", title_property = "Dev", equals = "Your name" }
+#
+# # Recent edits by others -> kind notion.activity. Dismiss them as you read them.
+# [[source.notion.feed]]
+# data_source = "<data-source-id>"
+# days = 3
+
 # ── Profiles: what to run ────────────────────────────────────────────────
 # Templates see `item` (id, title, url, kind, fingerprint, attrs.*) and `previous`
 # (the fingerprint before a `changed` event, else none).
@@ -150,9 +184,35 @@ mode = "suggest"
 
 # ── Sections (optional) ──────────────────────────────────────────────────
 # The TUI lists items in sections, each holding what its `when` matches (same syntax as rules).
-# Without any [[section]], you get "PULL REQUESTS" (kind pr.*) and "INCIDENTS" (kind incident.*).
-# AGENTS is always shown last.
+# Without any [[section]], you get "TO REVIEW", "MY PULL REQUESTS" and "INCIDENTS". Defining any
+# [[section]] replaces those, so list them too. AGENTS is always shown last.
+#
+# [[section]]
+# title = "TO REVIEW"
+# when = { kind = { glob = "pr.*" }, not = { kind = "pr.mine" } }
+#
+# [[section]]
+# title = "MY PULL REQUESTS"
+# when = { kind = "pr.mine" }
+#
+# [[section]]
+# title = "INCIDENTS"
+# when = { kind = { glob = "incident.*" } }
 #
 # [[section]]
 # title = "DEPENDABOT"
 # when = { kind = "pr.dependabot" }
+#
+# Notion (see [source.notion] above):
+#
+# [[section]]
+# title = "NOTION · FOR ME"
+# when = { kind = { in = ["notion.assigned", "notion.mention"] } }
+#
+# [[section]]
+# title = "NOTION · WEEKLY"
+# when = { kind = "notion.weekly" }
+#
+# [[section]]
+# title = "NOTION · ACTIVITY"
+# when = { kind = "notion.activity" }

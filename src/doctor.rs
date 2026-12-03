@@ -24,6 +24,10 @@ pub fn checks() -> Vec<Check> {
                 .args(["apps", "list", "-o", "json"]),
         },
         Check {
+            name: "ntn logged in (only needed for Notion)",
+            spec: CommandSpec::new(Program::new("ntn")).arg("whoami"),
+        },
+        Check {
             name: "rex server reachable",
             spec: CommandSpec::new(Program::new("rex")).args(["whoami", "--json"]),
         },
@@ -63,7 +67,7 @@ mod tests {
 
         let results = run_checks(&runner, checks()).await;
 
-        assert_eq!(results.len(), 4);
+        assert_eq!(results.len(), 5);
         assert!(results[0].outcome.is_ok());
         assert!(results[1].outcome.is_err());
     }

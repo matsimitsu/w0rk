@@ -2,6 +2,7 @@
 
 mod appsignal;
 mod github;
+mod notion;
 
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use thiserror::Error;
 
 pub use appsignal::AppsignalSource;
 pub use github::GithubSource;
+pub use notion::NotionSource;
 
 use crate::config::Config;
 use crate::exec::{CliRunner, ExecError};
@@ -19,6 +21,8 @@ use crate::model::{Item, SourceId};
 pub enum SourceError {
     #[error(transparent)]
     Exec(#[from] ExecError),
+    #[error("could not tell which Notion user `ntn` is logged in as")]
+    NoNotionUser,
 }
 
 #[async_trait]
@@ -45,6 +49,9 @@ pub fn build(config: &Config) -> Vec<Box<dyn Source>> {
             )));
         }
     }
+    if let Some(notion) = &config.source.notion {
+        sources.push(Box::new(NotionSource::new(notion.clone())));
+    }
     sources
 }
 
@@ -53,7 +60,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_makes_one_github_source_and_one_per_appsignal_app() {
+    fn build_makes_one_github_and_notion_source_and_one_per_appsignal_app() {
         let config = Config::parse(
             r#"
             [source.github]
@@ -66,6 +73,8 @@ mod tests {
             name = "AppSignal"
             [[source.appsignal.app]]
             name = "PublicApi"
+
+            [source.notion]
             "#,
         )
         .unwrap();
@@ -73,7 +82,12 @@ mod tests {
         let ids: Vec<String> = build(&config).iter().map(|s| s.id().to_string()).collect();
         assert_eq!(
             ids,
-            ["github", "appsignal:AppSignal", "appsignal:PublicApi"]
+            [
+                "github",
+                "appsignal:AppSignal",
+                "appsignal:PublicApi",
+                "notion"
+            ]
         );
     }
 }

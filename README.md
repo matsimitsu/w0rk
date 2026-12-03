@@ -11,7 +11,8 @@ with rules, and starts Claude Code agents for them in Rex panes.
 
 ## Install
 
-Requires a Rust toolchain, plus `gh`, `appsignal-cli`, `rex` and `claude` on your `PATH`.
+Requires a Rust toolchain, plus `gh`, `appsignal-cli`, `rex` and `claude` on your `PATH` (and `ntn`
+if you follow Notion).
 
 ```sh
 # straight from GitHub
@@ -21,7 +22,7 @@ cargo install --git https://github.com/matsimitsu/w0rk --locked
 git clone https://github.com/matsimitsu/w0rk && cd w0rk
 make install     # cargo install --path . --locked
 
-w0rk doctor      # checks gh, appsignal-cli, rex, claude and your config
+w0rk doctor      # checks gh, appsignal-cli, ntn, rex, claude and your config
 w0rk
 ```
 
@@ -80,6 +81,30 @@ when = { kind = "pr.review" }
 spawn = "code-review"
 mode = "suggest"            # suggest = press `s`, auto = start right away
 ```
+
+Follow Notion (needs `ntn login`): rows assigned to you, pages that mention you, this week's recurring
+pages and recent edits. IDs are data source ids (`ntn datasources resolve <database-url>`).
+
+```toml
+[source.notion]
+[[source.notion.assigned]]
+data_source = "<data-source-id>"
+people = ["Owner", "Lead"]
+exclude_status = ["Done"]
+
+[[source.notion.weekly]]
+name = "my-update"
+data_source = "<data-source-id>"
+date_property = "Week"
+row = { inline_database = "Updates", title_property = "Dev", equals = "Your name" }
+
+[[source.notion.feed]]
+data_source = "<data-source-id>"
+days = 3
+```
+
+The items are `notion.assigned`, `notion.mention`, `notion.weekly` and `notion.activity`; give them
+`[[section]]`s to list them (see `config.example.toml`).
 
 See `config.example.toml` for the full set (re-reviews, Dependabot, incidents, sections).
 
